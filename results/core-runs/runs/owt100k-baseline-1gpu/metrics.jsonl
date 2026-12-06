@@ -1,0 +1,3 @@
+{"type": "train", "step": 200, "epoch": 1, "loss": 7.132233653068543, "tokens_per_second": 156202.94901940782, "world_size": 1, "batch_size_per_gpu": 16}
+{"type": "train", "step": 300, "epoch": 1, "loss": 6.460141816139221, "tokens_per_second": 196762.32494052997, "world_size": 1, "batch_size_per_gpu": 16}
+{"type": "validation", "step": 300, "epoch": 1, "loss": 6.33116868019104, "perplexity": 561.8127898152228}
