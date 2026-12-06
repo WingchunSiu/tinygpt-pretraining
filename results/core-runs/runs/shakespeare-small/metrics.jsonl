@@ -1,0 +1,7 @@
+{"type": "train", "step": 123, "epoch": 1, "loss": 2.611598987889484, "tokens_per_second": 406005.25351444917, "world_size": 1, "batch_size_per_gpu": 16}
+{"type": "validation", "step": 123, "epoch": 1, "loss": 2.4908146593305798, "perplexity": 12.071105955014515}
+{"type": "train", "step": 200, "epoch": 2, "loss": 2.4534654214784695, "tokens_per_second": 1035227.274926939, "world_size": 1, "batch_size_per_gpu": 16}
+{"type": "train", "step": 246, "epoch": 2, "loss": 2.426928784536279, "tokens_per_second": 1038150.4266602286, "world_size": 1, "batch_size_per_gpu": 16}
+{"type": "validation", "step": 246, "epoch": 2, "loss": 2.435808808715255, "perplexity": 11.425055661992813}
+{"type": "train", "step": 369, "epoch": 3, "loss": 2.365222830113357, "tokens_per_second": 1039460.6695287884, "world_size": 1, "batch_size_per_gpu": 16}
+{"type": "validation", "step": 369, "epoch": 3, "loss": 2.3648484724539296, "perplexity": 10.642426074618285}

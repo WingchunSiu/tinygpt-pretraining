@@ -1,0 +1,34 @@
+b04-09.hpc.usc.edu
+Fri Nov 27 03:33:07 PST 2026
+Fri Nov 27 03:33:07 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 580.159.04             Driver Version: 580.159.04     CUDA Version: 13.0     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA A40                     On  |   00000000:21:00.0 Off |                    0 |
+|  0%   20C    P8             20W /  300W |       0MiB /  46068MiB |      0%      Default |
+|                                         |                        |                  N/A |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|  No running processes found                                                             |
++-----------------------------------------------------------------------------------------+
+{"parameters": 16156416, "device": "cuda:0", "world_size": 1, "steps_per_epoch": 13539, "total_steps": 300, "model_config": {"vocab_size": 50257, "block_size": 512, "n_layer": 4, "n_head": 4, "n_embd": 256, "dropout": 0.0, "bias": true, "use_rope": false}}
+{"type": "train", "step": 200, "epoch": 1, "loss": 7.132233653068543, "tokens_per_second": 156202.94901940782, "world_size": 1, "batch_size_per_gpu": 16}
+{"type": "train", "step": 300, "epoch": 1, "loss": 6.460141816139221, "tokens_per_second": 196762.32494052997, "world_size": 1, "batch_size_per_gpu": 16}
+{"type": "validation", "step": 300, "epoch": 1, "loss": 6.33116868019104, "perplexity": 561.8127898152228}
+Saved checkpoint to runs/owt100k-baseline-1gpu/last.pt
+{
+  "split": "test",
+  "loss": 5.253196513750603,
+  "perplexity": 191.17639076883233,
+  "sequences": 2194
+}
+Saved plots to runs/owt100k-baseline-1gpu/plots

@@ -1,0 +1,47 @@
+b09-11.hpc.usc.edu
+Fri Nov 27 03:09:54 PST 2026
+Fri Nov 27 03:09:54 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 580.159.04             Driver Version: 580.159.04     CUDA Version: 13.0     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA A40                     On  |   00000000:81:00.0 Off |                    0 |
+|  0%   40C    P8             21W /  300W |       0MiB /  46068MiB |      0%      Default |
+|                                         |                        |                  N/A |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|  No running processes found                                                             |
++-----------------------------------------------------------------------------------------+
+{"parameters": 3307264, "device": "cuda:0", "world_size": 1, "steps_per_epoch": 123, "total_steps": 369, "model_config": {"vocab_size": 65, "block_size": 512, "n_layer": 4, "n_head": 4, "n_embd": 256, "dropout": 0.0, "bias": true, "use_rope": false}}
+{"type": "train", "step": 123, "epoch": 1, "loss": 2.611598987889484, "tokens_per_second": 406005.25351444917, "world_size": 1, "batch_size_per_gpu": 16}
+{"type": "validation", "step": 123, "epoch": 1, "loss": 2.4908146593305798, "perplexity": 12.071105955014515}
+{"type": "train", "step": 200, "epoch": 2, "loss": 2.4534654214784695, "tokens_per_second": 1035227.274926939, "world_size": 1, "batch_size_per_gpu": 16}
+{"type": "train", "step": 246, "epoch": 2, "loss": 2.426928784536279, "tokens_per_second": 1038150.4266602286, "world_size": 1, "batch_size_per_gpu": 16}
+{"type": "validation", "step": 246, "epoch": 2, "loss": 2.435808808715255, "perplexity": 11.425055661992813}
+{"type": "train", "step": 369, "epoch": 3, "loss": 2.365222830113357, "tokens_per_second": 1039460.6695287884, "world_size": 1, "batch_size_per_gpu": 16}
+{"type": "validation", "step": 369, "epoch": 3, "loss": 2.3648484724539296, "perplexity": 10.642426074618285}
+Saved checkpoint to runs/shakespeare-small/last.pt
+{
+  "split": "test",
+  "loss": 2.3842114077674017,
+  "perplexity": 10.850502668066783,
+  "sequences": 108
+}
+First Citizen:
+Al thef brid owingh is sores mas seak,
+be tond magrt thit alatangs ar bapar us hathe.
+Sar dilas ate arche my.
+
+HDUMEY:
+Goroure ownt, tof isthe me mil ndilin,
+Wh iree senghin lat Herid ovets, and
+Whe 
+Saved plots to runs/shakespeare-small/plots
