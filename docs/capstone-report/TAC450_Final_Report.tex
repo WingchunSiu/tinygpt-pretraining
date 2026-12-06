@@ -1,0 +1,207 @@
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage[preprint,nonatbib]{neurips_2024}
+
+\usepackage{amsmath,booktabs,graphicx}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={Pretraining GPT-Style Models on OpenWebText},pdfauthor={Jiayu Li, Michael Siu, Ryan Yu}}
+\makeatletter
+\renewcommand{\@noticestring}{TAC 450 Capstone Project, University of Southern California, Fall 2026.}
+\makeatother
+\title{Pretraining GPT-Style Models on OpenWebText\\
+\large Model Size, Training Budget, and GPU Scaling}
+\author{Jiayu Li \qquad Michael Siu \qquad Ryan Yu\\
+University of Southern California}
+\date{}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We trained decoder-only Transformers from scratch to measure language-model quality and GPU throughput. We began with character-level Tiny Shakespeare, then trained 16.2M- and 124.0M-parameter models on OpenWebText with GPT-2 tokenization. On OpenWebText-10k, lowering the 124M model's learning rate from $6\times10^{-4}$ to $10^{-4}$ at batch size four reduced best-checkpoint test perplexity from 512.61 to 176.28. A five-epoch run reached 128.55. In a follow-up with shared holdouts and 32.81M training tokens per run, increasing model size reduced test perplexity by 38.4--39.5\%, while enlarging the training pool reduced it by 2.5--4.1\%. Continuing the 124M model through three epochs on the large pool reduced perplexity to 72.41 on the follow-up test split. In the completed 16.2M distributed experiment, two NVIDIA A40s processed 336,360 tokens/s versus 196,762 on one A40, yielding $1.71\times$ speedup and 85.5\% scaling efficiency. Generated text remained repetitive and often lost coherence despite lower perplexity.
+\end{abstract}
+
+\section{Introduction}
+Our objective was to train a small Transformer from scratch that could generate coherent text, and to measure the quality and hardware tradeoffs as we scaled it. Within the handout's budget of 96 GPU-hours on up to two A40 or L40S GPUs \cite{handout}, we asked three questions. Which training settings improve a 124M-parameter model on a roughly 11M-token corpus? How do model size and the amount of available data affect held-out loss at the same training-token budget? How much throughput does a second GPU provide when each device processes the same number of sequences per step?
+
+Our GPT-2-style decoder follows the causal Transformer design \cite{transformer,gpt}. We started with a character-level Shakespeare run, moved to single- and two-GPU web-text baselines, and tuned a larger model on one A40. The initial 10k-versus-100k comparison used the same test documents but changed several training conditions at once. After feedback from Iman Rahbari, we ran a two-by-two experiment with common evaluation splits and a fixed token budget to estimate the effects of model size and available data under one recipe.
+
+\paragraph{Project timeline.}
+On November 12 we documented the initial model and planned measurements of loss, throughput, memory, and sample quality \cite{progress}. The late-November core runs established the 16.2M model baselines and two-GPU comparison \cite{cores}. The first 124M run completed on November 27, and the November 29 sweep added one-variable changes to its training recipe \cite{step4}. The December presentation summarized those runs \cite{slides}. The December 5 follow-up analysis documented the matched-budget study and longer single-GPU 124M run \cite{followup}.
+
+\section{Data, model, and measurement}
+\paragraph{Data and tokenization.}
+Tiny Shakespeare collects text from Shakespeare's plays. We encoded each distinct character as one token, yielding a 65-character vocabulary and 1,003,854 training, 55,770 validation, and 55,770 test tokens. OpenWebText recreates the web-text corpus described in the GPT-2 work using linked web pages shared on Reddit \cite{handout,gpt}. We streamed \texttt{Skylion007/openwebtext} and applied GPT-2 encoding with \texttt{tiktoken} \cite{repo,tiktoken}. Byte-pair encoding starts from bytes and uses learned merges to represent frequent byte sequences as reusable tokens. The web-text vocabulary contains 50,257 tokens. The preparation script appends an end-of-text token to each document and separates training, validation, and test documents before forming fixed-length next-token sequences. The original 10k split uses 9,800/100/100 documents and 11,032,491/110,833/111,218 tokens. The original 100k split uses 98,000/1,000/1,000 documents and 110,907,512/1,146,959/1,123,453 tokens. Training token counts exclude incomplete trailing blocks. Section~\ref{sec:followup} describes the shared holdouts used in the follow-up.
+
+\paragraph{Architecture and optimization.}
+Our models predict the next token with a context of 512 tokens. We add learned position embeddings to token embeddings. Each block contains pre-normalized causal multi-head attention and a pre-normalized GELU feed-forward network with four times the embedding width, each with a residual connection. The causal mask prevents attention to future positions. A final layer normalization precedes the projection to vocabulary logits, which shares weights with the input embedding matrix. The smaller architecture uses four layers, four attention heads, and embedding width 256. It has 3,307,264 parameters with the Shakespeare vocabulary and 16,156,416 with the OpenWebText vocabulary. The larger model uses 12 layers, 12 heads, width 768, and 124,046,592 parameters. The PyTorch implementation uses scaled dot-product attention and starts from randomly initialized weights \cite{repo}.
+
+The A40 runs use BF16 and AdamW \cite{adamw}. Unless varied in the sweep, weight decay is 0.1, AdamW betas are $(0.9,0.95)$, dropout is zero, and the gradient clipping threshold is 1.0. The core small-model runs use learning rate $6\times10^{-4}$ and 16 sequences per GPU. The model initialization seed is 1337. In Distributed Data Parallel (DDP), each GPU has a replica of the model, processes its own portion of the global batch, and synchronizes gradients before the optimizer update \cite{ddp}.
+
+\paragraph{Evaluation and timing.}
+Let $N$ denote the number of evaluated next-token targets. We report mean negative log likelihood in nats per token and its exponential, perplexity:
+\[
+L=-\frac{1}{N}\sum_{i=1}^{N}\log p_\theta(x_i\mid x_{<i}),
+\qquad \mathrm{PPL}=\exp(L).
+\]
+Perplexity comparisons require the same tokenizer and test targets. The 124M tuning study selects checkpoints using minimum validation loss and reports the test perplexity for each selected checkpoint. The core tests use the final checkpoint. The original small runs evaluated at most 50 validation batches. The 124M tuning runs evaluated all 217 sequences in each of the validation and test splits. The small-model jobs logged training loss and throughput every 200 optimizer steps and at epoch boundaries. The larger single-GPU jobs logged them every 100 steps and at epoch boundaries. Validation ran at each epoch boundary. For the original runs, throughput is the median training-window rate after startup, aggregated across GPUs in the distributed case. The follow-up instead divides processed tokens by training time, excluding evaluation and checkpoint writes.
+
+\section{Core experiments and distributed training}
+\begin{table}[!htb]
+\centering
+\caption{Three-epoch small-model runs. Training loss is the final logged window. Validation loss and test perplexity correspond to each run's final checkpoint and native splits. Throughput is the aggregate steady-state median across the GPUs used by each run.}
+\label{tab:core}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Training corpus & Params. & Train tokens & Train loss & Val. loss & Test PPL & Tokens/s\\
+\midrule
+Tiny Shakespeare & 3.3M & 3.01M & 2.3652 & 2.3648 & 10.85 & 1,038,150\\
+OpenWebText-10k & 16.2M & 33.10M & 5.1279 & 5.1606 & 179.25 & 196,095\\
+OpenWebText-100k (DDP) & 16.2M & 332.72M & 4.5048 & 4.5275 & 94.47 & 336,360\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\linewidth]{figures/core-loss.pdf}
+\caption{Core-run loss versus optimizer step. Each filled point is a recorded epoch-end validation result. The open point is the final logged training-window loss, nearly coincident with validation for Tiny Shakespeare. Intermediate training-window values are unavailable in the core-run summary. Panels have different axis scales.}
+\label{fig:core}
+\end{figure}
+
+\paragraph{Single-GPU baselines.}
+Both single-GPU runs improved on validation throughout three epochs (Figure~\ref{fig:core}). Shakespeare validation loss fell from 2.4908 to 2.3648 and OpenWebText-10k validation loss fell from 5.6346 to 5.1606. Shakespeare samples learned speaker-like formatting and line breaks, with limited coherence. The 10k model produced recognizable English sentences but repeated ideas. Their native-split perplexities in Table~\ref{tab:core} measure prediction on different corpora and different token types \cite{cores}.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\linewidth]{figures/ddp-throughput.pdf}
+\caption{Total tokens per second and scaling efficiency for 16.2M parameters on OpenWebText-100k. Both jobs use 16 sequences per A40. The global batch grows from 16 to 32. Dashed lines mark ideal two-GPU throughput (393,524 tokens/s) and 100\% efficiency.}
+\label{fig:ddp}
+\end{figure}
+
+\paragraph{One versus two A40s.}
+The completed single-node, two-A40 DDP job (14965755) processed 332,722,176 tokens over 20,310 updates and three epochs. A separate 300-step one-A40 job (14965756) used the same model, data, precision, seed, and per-device batch size. For total training throughput $T_g$ on $g$ GPUs, speedup is $T_2/T_1$ and two-GPU efficiency is $T_2/(2T_1)$. The observed rates of 196,762 and 336,360 tokens/s give $1.71\times$ speedup and 85.5\% efficiency (Figure~\ref{fig:ddp}). At these rates, processing the same number of tokens would take about 42\% less training time and 17\% more GPU-seconds per token. Only one one-GPU throughput record remained after startup, and the two jobs were scheduled on different nodes. The observed gap from ideal scaling cannot quantify how much time was spent synchronizing gradients.
+
+\paragraph{Common-test comparison and overfitting.}
+On the original 100k test split, the 16.2M model trained on 10k scored 191.18 PPL and the final 100k DDP model scored 94.47, a 50.6\% reduction \cite{cores}. The 100k run also used ten times as many training tokens, twice the global batch, and 20,310 updates instead of 4,041. We used the 100k test split because the 10k holdouts overlap the larger training partition. DDP validation loss went from 4.6015 to 4.4802 to 4.5275. The final rise is consistent with early overfitting. The recorded test score is for epoch three. No epoch-two test score was available.
+
+\section{Tuning the 124M model on OpenWebText-10k}
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\linewidth]{figures/sweep-loss.pdf}
+\caption{Training and validation loss versus optimizer step for all nine completed 124M single-A40 trials on OpenWebText-10k. Light lines show logged training-window means, and filled points mark full validation evaluations. The panels share a loss scale and use separate step limits because batch sizes and epoch counts differ. Source: Step 4 JSONL logs \cite{step4}.}
+\label{fig:tuning}
+\end{figure}
+
+\paragraph{Learning rate and validation behavior.}
+The first 124M run fit on one A40 but deteriorated at learning rate $6\times10^{-4}$. Validation loss rose from 6.1812 at epoch one to 6.5049 at epoch three. Training loss also worsened after its initial decline (top-left panel of Figure~\ref{fig:tuning}). That pattern suggests an optimization problem. Classic overfitting would more typically appear as worsening validation loss while training loss continues to fall. With model, data, per-device batch, and seed held fixed, reducing the rate to $10^{-4}$ yielded an epoch-three validation loss of 5.1441 and reduced best-checkpoint test PPL by 65.6\%. The best validation checkpoints were at epochs one and three, respectively, despite both runs receiving a three-epoch budget \cite{step4}.
+
+\begin{table}[!htb]
+\centering
+\caption{Completed 124M trials on the original OpenWebText-10k split. The reference uses learning rate $10^{-4}$, batch eight, three epochs, weight decay 0.1, and zero dropout. Test PPL is for the minimum-validation-loss checkpoint.}
+\label{tab:sweep}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Configuration & Best epoch & Val. loss & Test PPL & Tokens/s\\
+\midrule
+LR $6\times10^{-4}$, batch 4 & 1 & 6.1812 & 512.61 & 39,377\\
+LR $10^{-4}$, batch 4 & 3 & 5.1441 & 176.28 & 39,325\\
+Reference & 3 & 5.0648 & 162.76 & 48,087\\
+LR $5\times10^{-5}$ & 3 & 5.2212 & 191.97 & 47,881\\
+LR $2\times10^{-4}$ & 3 & \textbf{4.9509} & 145.58 & 47,810\\
+Batch 16 & 3 & 5.0530 & 161.49 & \textbf{55,184}\\
+Weight decay 0.01 & 3 & 5.0630 & 162.33 & 47,888\\
+Dropout 0.1 & 3 & 5.1023 & 169.51 & 46,983\\
+Five epochs & 5 & \textbf{4.8261} & 128.55 & 47,834\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Batch size, regularization, and duration.}
+At learning rate $10^{-4}$, moving from batch four to eight increased median throughput from 39,325 to 48,087 tokens/s (+22.3\%). Batch 16 reached 55,184 tokens/s, 14.8\% above batch eight, with similar validation loss (5.0530 versus 5.0648). All three runs processed 33,096,192 tokens, but performed 16,161, 8,082, and 4,041 updates, respectively. Thus the quality differences also reflect a change in optimizer-update count. The $2\times10^{-4}$ setting at batch eight gave the lowest validation loss under the three-epoch budget. Lower weight decay changed little, while dropout 0.1 slightly increased validation loss (Table~\ref{tab:sweep}).
+
+Training the reference settings for five epochs lowered validation loss from 5.0629 at epoch three to 4.8261 at epoch five and reached 128.55 test PPL after 55.16M training tokens (bottom-right panel of Figure~\ref{fig:tuning}). Validation continued improving despite repeated exposure to the small corpus. The added epochs used 66.7\% more tokens than the three-epoch reference. The sweep changes one intended setting at a time and leaves interactions among learning rate, batch size, and duration unresolved. The six additional sweep jobs account for 1.4622 A40 GPU-hours of recorded job time, including evaluation and plotting \cite{step4}.
+
+\section{Follow-up at matched training budgets}
+\label{sec:followup}
+\paragraph{Experimental design.}
+We crossed two model sizes with two available training pools. The pools contain 9,800 and 98,000 training documents with about 10.94M and 110.91M stored tokens. All four runs share 1,000 validation and 1,000 test documents with matching recorded holdout hashes. Initial-weight hashes also match within each model-size pair. Each run uses one A40, BF16, 512-token context, global batch eight, learning rate $10^{-4}$, and the same remaining optimizer settings. Initialization and batch-order seeds are 1337 and 7331. The comparison uses 8,010 optimizer steps, or $8{,}010\times8\times512=32{,}808{,}960$ tokens per arm. This covers three passes through the small pool and roughly 29.6\% of a pass through the large pool. The comparison therefore tests repeated exposure to a smaller pool against more varied training blocks within the same token budget. We verified that all 1,091 training and 42 validation records have finite losses and that cumulative tokens equal 4,096 times the optimizer step. At step 8,010, the four logged validation losses match Table~\ref{tab:factorial}. Test perplexities come from the follow-up evaluation summary and use its shared holdouts \cite{followup,followupmetrics}.
+
+\begin{table}[!htb]
+\centering
+\caption{Matched follow-up results. All checkpoints use 32.81M training tokens and common held-out targets.}
+\label{tab:factorial}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Model & Training pool & Val. loss & Test loss & Test PPL\\
+\midrule
+16.2M & 10k & 5.6999 & 5.6447 & 282.79\\
+16.2M & 100k & 5.6766 & 5.6198 & 275.83\\
+124.0M & 10k & 5.2107 & 5.1598 & 174.13\\
+124.0M & 100k & 5.1713 & 5.1176 & 166.93\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\linewidth]{figures/factorial-results.pdf}
+\caption{Logged training and validation loss versus optimizer step for the follow-up runs. Top: all four arms through step 8,010 (32.81M tokens), grouped by model size. Bottom: the complete 124M/100k trajectory, with the matched-budget checkpoint marked by a vertical line. Thin traces show training-window loss and circles mark validation evaluations. Source: the four run logs \cite{followupmetrics}.}
+\label{fig:factorial}
+\end{figure}
+
+\paragraph{Model size and available data.}
+Validation loss fell across the three matched-budget evaluations in each arm (Figure~\ref{fig:factorial}, top). Increasing depth and width from 16.2M to 124.0M parameters lowered test PPL by 38.4\% on the 10k pool and 39.5\% on the 100k pool. Enlarging the pool lowered PPL by 2.5\% at 16.2M and 4.1\% at 124M (Table~\ref{tab:factorial}). On the validation-loss scale, the larger pool improved the smaller model by 0.0234 nats/token and the larger model by 0.0395 nats/token. The difference of 0.0161 nats/token suggests a modest interaction between size and pool in this run. Replicates would show whether the interaction persists across seeds. The original common-test improvement of 50.6\% accompanied a roughly tenfold increase in training tokens, among other changes. The matched study gives a smaller estimate of the data-pool effect once exposure is held fixed. Holding tokens fixed still leaves compute unequal. The larger model takes about 3.5 times as long to process the same number of tokens.
+
+\begin{table}[!htb]
+\centering
+\caption{Milestones along the 124M/100k single-A40 trajectory. Training time excludes evaluation and checkpoint writes.}
+\label{tab:long}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Milestone & Tokens (M) & Val. loss & Test PPL & Training min\\
+\midrule
+Matched endpoint & 32.81 & 5.1713 & 166.93 & 11.40\\
+Epoch 1 & 110.91 & 4.5515 & 92.78 & 38.48\\
+Epoch 2 & 221.81 & 4.3582 & 77.21 & 76.93\\
+Epoch 3 & 332.72 & 4.2922 & 72.41 & 115.42\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Longer training and cost.}
+The 124M/100k run reached 72.41 PPL at the end of three full epochs, a 56.6\% reduction from 166.93 at the matched point with about 10.14 times as many training tokens. PPL fell 16.8\% from epoch one to two and another 6.2\% from epoch two to three, despite the same 110.91M-token increment per full epoch. The logged training and validation curves flatten as the run progresses, and validation loss reaches its lowest observed value at the final checkpoint (Table~\ref{tab:long} and Figure~\ref{fig:factorial}, bottom). The small follow-up models processed about 167k tokens/s with peak allocated tensor memory of 2.68 GiB. The 124M models processed about 48k tokens/s and peaked at 5.33 GiB of allocated tensor memory. Across the four trajectories the instrumented intervals sum to 2.37 GPU-hours, excluding queue and uninstrumented job time.
+
+\paragraph{Follow-up GPU benchmark.}
+The follow-up benchmark archive for job 15608539 contains setup and telemetry files but has no valid utilization samples, per-rank timings, or profiler traces. The hardware and telemetry records report that no devices were found. Without the Slurm output and accounting, the failure point is uncertain. Figure~\ref{fig:ddp} reports the completed 16.2M scaling study. The available evidence leaves 124M two-GPU speedup unmeasured. A separate 124M DDP log from the Step 4 archive stops after epoch-one validation and supplies no completed three-epoch quality result \cite{step4,followup}.
+
+\section{Text generation, limitations, and lessons}
+\paragraph{Text generation.}
+The original five-epoch 124M model generated \emph{\textquotedblleft Once upon a time is done immediately, but that is the case. And I want it to lose myself to work.\textquotedblright} It produced recognizable phrasing and quickly lost narrative continuity. The follow-up used five fixed prompts, temperature 0.8, top-$k$ 200, and 100 generated tokens with seed 1337. The matched 16.2M/100k checkpoint continued the meal prompt with \emph{\textquotedblleft you wanted to see a pair of the day. You could like a bit like to lose in a look at a second\textquotedblright}. The long 124M/100k checkpoint continued it with \emph{\textquotedblleft you should immediately think about the recipe you have. You should probably do that with a slightly less than a few ingredients.\textquotedblright} The latter keeps closer to the prompt but remains awkward. These checkpoints differ in model size and training budget, and the examples are qualitative. Perplexity measures the probabilities of actual held-out tokens and does not test whether a long sampled continuation stays coherent.
+
+\paragraph{Limitations.}
+Both studies use one seed per condition, leaving run-to-run variation unmeasured. The matched study uses one shared optimizer recipe and lacks longer 16.2M and 10k controls. The follow-up audit supports the split design with metadata and hashes, while independent verification of corpus deduplication and checkpoint scores would require the data and model artifacts. The public repository excludes generated data, checkpoints, and run directories \cite{repo}. The earlier small-model step traces were unavailable for this report. Figure~\ref{fig:core} uses the documented validation evaluations and final training windows. The core run record identifies the original \texttt{metrics.jsonl} and \texttt{plots/loss.png} files under the individual run directories on CARC \cite{cores}. The DDP experiment has limited timing replication, and the handful of samples cannot establish general generation quality.
+
+\paragraph{Lessons and future work.}
+The initial 124M run illustrates why a learning rate that worked for the small model needs retuning at a larger size. The common-test comparison illustrates why equal epochs can hide large differences in tokens and updates. We would repeat the matched-budget study across seeds, add a comparison matched in GPU time, and extend the smaller model and small pool as longer-training controls. For DDP, we would verify CUDA device visibility, collect repeated timings on the same node, then profile gradient synchronization separately. Comparing one GPU at batch eight with two GPUs at batch four would hold the global batch fixed. The original fixed-per-GPU-batch protocol answers the complementary question of how throughput scales as the global batch grows. A larger prompt set with a consistent decoding protocol would make it possible to score repetition, relevance, and grammaticality more systematically.
+
+\section{Conclusion}
+We implemented an end-to-end pretraining workflow that progressed from character tokens to GPT-2 byte-pair tokens, from 3.3M to 124M parameters, and from one A40 to a completed two-A40 DDP run. On 10k documents, learning-rate tuning stabilized the 124M model and validation improved through the observed five epochs. At matched token counts, increasing model capacity yielded the largest decrease in perplexity. Access to a larger pool gave a smaller improvement, and extending training on that pool improved the 124M checkpoint further. The completed small-model DDP run accelerated token throughput at the cost of higher GPU time per token at the observed rates. A larger model can improve held-out loss at the same token count while increasing execution time. A second GPU can shorten execution time while increasing the total GPU time per token.
+
+\clearpage
+\begin{thebibliography}{13}
+\bibitem{transformer} Ashish Vaswani et al. Attention is all you need. In \emph{Advances in Neural Information Processing Systems}, 2017. \href{https://arxiv.org/abs/1706.03762}{arXiv:1706.03762}.
+\bibitem{gpt} Alec Radford et al. \emph{Language models are unsupervised multitask learners}. OpenAI, 2019. \href{https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf}{Technical report}.
+\bibitem{handout} TAC 450 instructors. \emph{Capstone Project Pretraining an LLM}. Fall 2026 project handout, pp.\ 1--3. \href{https://github.com/WingchunSiu/tinygpt-pretraining/blob/main/docs/capstone-project-pretraining-llm.pdf}{Project handout}.
+\bibitem{progress} Jiayu Li, Michael Siu, and Ryan Yu. \emph{Pretraining an LLM, Final Project Progress Report 1 of 3}. TAC 450, November 12, 2026.
+\bibitem{cores} TAC 450 capstone team. \emph{Core Training Runs}. TinyGPT Pretraining project record, November 2026. \href{https://github.com/WingchunSiu/tinygpt-pretraining/blob/main/docs/core-runs.md}{Repository document}.
+\bibitem{step4} TAC 450 capstone team. \emph{TAC450 Step 4 Results}. Experiment archive with the 124M sweep summary, per-run metrics, and samples, November 2026.
+\bibitem{slides} Jiayu Li, Michael Siu, and Ryan Yu. \emph{Pretraining an LLM: Learning Quality and GPU Performance on OpenWebText}. Revised TAC 450 presentation and speaker notes, December 2026.
+\bibitem{followup} TAC 450 capstone team. \emph{Model Size, Data Size and Training Budget: Results Audit and Analysis}. \texttt{TAC450\_experiment\_results\_analysis.pdf}, December 5, 2026.
+\bibitem{followupmetrics} TAC 450 capstone team. \emph{Training Metrics for the Matched-Budget OpenWebText Study}. \texttt{training-metrics.zip}, JSONL training and validation logs for four runs, December 2026.
+\bibitem{repo} TAC 450 capstone team. \emph{TinyGPT Pretraining}. PyTorch implementation, data preparation, evaluation, and Slurm configuration, 2026. \href{https://github.com/WingchunSiu/tinygpt-pretraining}{GitHub repository}.
+\bibitem{tiktoken} OpenAI. \emph{tiktoken}. Byte-pair encoding library. \href{https://github.com/openai/tiktoken}{GitHub repository}.
+\bibitem{adamw} Ilya Loshchilov and Frank Hutter. Decoupled weight decay regularization. In \emph{International Conference on Learning Representations}, 2019. \href{https://arxiv.org/abs/1711.05101}{arXiv:1711.05101}.
+\bibitem{ddp} Shen Li et al. PyTorch distributed: Experiences on accelerating data parallel training. \emph{Proceedings of the VLDB Endowment}, 13(12), 2020. \href{https://arxiv.org/abs/2006.15704}{arXiv:2006.15704}.
+\end{thebibliography}
+\end{document}
